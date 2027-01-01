@@ -57,6 +57,7 @@ jobs:
           tag: v${{ steps.get-version.outputs.SNIFFER_VERSION }}
           allowUpdates: true
           updateOnlyUnreleased: true
+          skipIfReleaseExists: true
           commit: ${{ github.sha }}
           prerelease: true
           draft: true
