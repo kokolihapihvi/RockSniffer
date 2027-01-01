@@ -25,7 +25,7 @@ namespace RockSniffer
 {
     class Program
     {
-        internal const string version = "0.7.0";
+        internal const string version = "0.8.0";
 
         internal static ICache cache;
         internal static Config config;
