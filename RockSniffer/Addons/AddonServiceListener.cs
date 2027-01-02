@@ -38,8 +38,9 @@ namespace RockSniffer.Addons
         private RSMemoryReadout memReadout = new RSMemoryReadout();
         private SongDetails songDetails = new SongDetails();
 
-        //Cache the response
-        private JsonResponse jsResp = new JsonResponse();
+        private readonly object responseLock = new object();
+        private readonly object storageLock = new object();
+        private SnifferState currentState = SnifferState.NONE;
         private readonly AddonSettings settings;
         private readonly IAddonStorage storage;
 
@@ -62,21 +63,37 @@ namespace RockSniffer.Addons
 
         internal void OnCurrentSongChanged(object sender, OnSongChangedArgs args)
         {
-            songDetails = args.songDetails;
-
-            jsResp.songDetails = songDetails;
+            lock (responseLock)
+                songDetails = args.songDetails;
         }
 
         internal void OnMemoryReadout(object sender, OnMemoryReadoutArgs args)
         {
-            memReadout = args.memoryReadout;
-
-            jsResp.memoryReadout = memReadout;
+            lock (responseLock)
+                memReadout = args.memoryReadout.Clone();
         }
 
         internal void OnStateChanged(object sender, OnStateChangedArgs args)
         {
-            jsResp.currentState = args.newState;
+            lock (responseLock)
+                currentState = args.newState;
+        }
+
+        private JsonResponse Snapshot()
+        {
+            lock (responseLock)
+            {
+                bool matchingSong = songDetails != null && songDetails.IsValid() &&
+                    memReadout != null && string.Equals(songDetails.songID, memReadout.songID,
+                        StringComparison.OrdinalIgnoreCase);
+                return new JsonResponse
+                {
+                    success = matchingSong,
+                    currentState = currentState,
+                    memoryReadout = memReadout,
+                    songDetails = matchingSong ? songDetails : null
+                };
+            }
         }
 
         private void Listen()
@@ -86,17 +103,18 @@ namespace RockSniffer.Addons
                 try
                 {
                     var context = listener.GetContext();
-                    
-                    if (memReadout != null && songDetails != null && songDetails.IsValid())
+                    ThreadPool.QueueUserWorkItem(_ =>
                     {
-                        jsResp.success = true;
-                    }
-                    else
-                    {
-                        jsResp.success = false;
-                    }
-
-                    ServeClient(context);
+                        try
+                        {
+                            ServeClient(context);
+                        }
+                        catch (Exception e)
+                        {
+                            Logger.LogError("Unable to serve AddonService client");
+                            Logger.LogException(e);
+                        }
+                    });
                 }
                 catch (Exception e)
                 {
@@ -173,7 +191,9 @@ namespace RockSniffer.Addons
                     {
                         try
                         {
-                            var storedValue = storage.GetValue(addonId, key) ?? "null";
+                            string storedValue;
+                            lock (storageLock)
+                                storedValue = storage.GetValue(addonId, key) ?? "null";
                             RespondText(response, storedValue, "text/json");
                         }
                         catch (ArgumentException)
@@ -192,7 +212,8 @@ namespace RockSniffer.Addons
                         
                         try
                         {
-                            storage.SetValue(addonId, key, value);
+                            lock (storageLock)
+                                storage.SetValue(addonId, key, value);
                             RespondWithCode(response, HttpStatusCode.NoContent);
                         }
                         catch (ArgumentException)
@@ -218,7 +239,7 @@ namespace RockSniffer.Addons
                 }
                 else
                 {
-                    RespondText(response, JsonConvert.SerializeObject(jsResp), "text/json");
+                    RespondText(response, JsonConvert.SerializeObject(Snapshot()), "text/json");
                 }
             }
             catch (Exception)

@@ -349,8 +349,20 @@ namespace RockSniffer
             }
         }
 
+        private static bool CanFormatTime(float seconds)
+        {
+            // Invalid memory reads can be NaN, infinite or outside TimeSpan's range.
+            // Use the rounded value, since FormatTime displays whole seconds.
+            double rounded = Math.Ceiling(seconds);
+            return double.IsFinite(rounded) &&
+                rounded > TimeSpan.MinValue.TotalSeconds &&
+                rounded < TimeSpan.MaxValue.TotalSeconds;
+        }
+
         public static string FormatTime(float lengthTime)
         {
+            if (!CanFormatTime(lengthTime))
+                return "";
             TimeSpan t = TimeSpan.FromSeconds(Math.Ceiling(lengthTime));
             return t.ToString(config.formatSettings.timeFormat);
         }
@@ -360,8 +372,16 @@ namespace RockSniffer
             return string.Format(config.formatSettings.percentageFormat, frac);
         }
 
+        private bool invalidTimerReported;
+
         private void OutputDetails()
         {
+            var snapshot = memReadout;
+            bool invalidTimer = !CanFormatTime(snapshot.songTimer);
+            if (invalidTimer && !invalidTimerReported)
+                Logger.LogError("Song timer unavailable: invalid or out-of-range memory value");
+            invalidTimerReported = invalidTimer;
+            string timerText = FormatTime(snapshot.songTimer);
             foreach (OutputFile of in config.outputSettings.output)
             {
                 //Clone the output text format so we can replace strings in it without changing the original
@@ -420,7 +440,7 @@ namespace RockSniffer
                 var nd = memReadout.noteData ?? new LearnASongNoteData();
 
                 //Replace strings from memory readout
-                outputtext = outputtext.Replace("%SONG_TIMER%", FormatTime(memReadout.songTimer));
+                outputtext = outputtext.Replace("%SONG_TIMER%", timerText);
                 outputtext = outputtext.Replace("%NOTES_HIT%", nd.TotalNotesHit.ToString());
                 outputtext = outputtext.Replace("%CURRENT_STREAK%", (nd.CurrentHitStreak - nd.CurrentMissStreak).ToString());
                 outputtext = outputtext.Replace("%HIGHEST_STREAK%", nd.HighestHitStreak.ToString());
@@ -471,7 +491,8 @@ namespace RockSniffer
                 //Open a file stream, write access, no sharing
                 using (FileStream fstream = new FileStream(file, FileMode.Truncate, FileAccess.Write, FileShare.None))
                 {
-                    image.Save(fstream, ImageFormat.Jpeg);
+                    lock (image)
+                        image.Save(fstream, ImageFormat.Jpeg);
                 }
             }
             catch (Exception e)

@@ -1,6 +1,7 @@
 ﻿using RockSniffer.Addons.Storage;
 using RockSniffer.Configuration;
 using RockSnifferLib.Sniffing;
+using RockSnifferLib.Events;
 using System;
 using System.IO;
 using System.Net;
@@ -79,6 +80,8 @@ const port = {settings.port};
             sniffer.OnSongChanged += listener.OnCurrentSongChanged;
             sniffer.OnMemoryReadout += listener.OnMemoryReadout;
             sniffer.OnStateChanged += listener.OnStateChanged;
+            // Sniffer starts polling in its constructor, before listeners subscribe.
+            listener.OnStateChanged(sniffer, new OnStateChangedArgs { newState = sniffer.currentState });
         }
     }
 }
